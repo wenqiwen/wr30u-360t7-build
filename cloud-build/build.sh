@@ -22,9 +22,9 @@ fi
 
 echo "== Checking required images =="
 REQUIRED=(
-    "*xiaomi-mi-router-wr30u-stock*squashfs-sysupgrade.bin"
-    "*xiaomi-mi-router-wr30u-112m*squashfs-sysupgrade.bin"
-    "*xiaomi-mi-router-wr30u-112m*factory.bin"
+    "*xiaomi*wr30u-stock*squashfs-sysupgrade.bin"
+    "*xiaomi*wr30u-112m*squashfs-sysupgrade.bin"
+    "*xiaomi*wr30u-112m*factory.bin"
     "*mt7981-360-t7*squashfs-sysupgrade.bin"
     "*mt7981-360-t7-108M*squashfs-sysupgrade.bin"
     "*mt7981-360-t7-108M*factory.bin"
@@ -34,6 +34,8 @@ for pattern in "${REQUIRED[@]}"; do
     matches=($FW_DIR/$pattern)
     if [ ! -f "${matches[0]}" ]; then
         echo "ERROR: missing image pattern $pattern" >&2
+        echo "Actual files:" >&2
+        ls -1 "$FW_DIR"/*.bin >&2 || true
         exit 1
     fi
     echo "OK: $(basename "${matches[0]}")"
