@@ -1,0 +1,106 @@
+name: Build WR30U & 360T7 minimal firmware
+
+on:
+  workflow_dispatch:
+
+env:
+  REPO_URL: https://github.com/hanwckf/immortalwrt-mt798x
+  REPO_BRANCH: openwrt-21.02
+  CONFIG_FILE: cloud-build/.config
+  TZ: Asia/Shanghai
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    permissions:
+      actions: write
+      contents: write
+    steps:
+      - name: Checkout build config
+        uses: actions/checkout@v4
+
+      - name: Init build environment
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo bash -c 'bash <(curl -sL https://build-scripts.immortalwrt.org/init_build_environment.sh)'
+          sudo -E apt -yqq install dos2unix libfuse-dev
+          sudo -E apt -yqq autoremove --purge
+          sudo -E apt -yqq autoclean
+          sudo timedatectl set-timezone "$TZ"
+          sudo mkdir -p /workdir
+          sudo chown "$USER:$GROUPS" /workdir
+
+      - name: Clone hanwckf source (latest)
+        working-directory: /workdir
+        run: |
+          git clone --depth=1 "$REPO_URL" -b "$REPO_BRANCH" ImmortalWrt
+          ln -sfn /workdir/ImmortalWrt "$GITHUB_WORKSPACE/ImmortalWrt"
+
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: /workdir/ImmortalWrt/dl
+          key: mt7981-dl-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            mt7981-dl-${{ runner.os }}-
+
+      - name: Update and install feeds
+        working-directory: /workdir/ImmortalWrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Apply minimal config
+        run: |
+          cp "$GITHUB_WORKSPACE/$CONFIG_FILE" /workdir/ImmortalWrt/.config
+          cd /workdir/ImmortalWrt
+          make defconfig
+          make download -j8
+
+      - name: Compile firmware
+        working-directory: /workdir/ImmortalWrt
+        run: |
+          echo "threads: $(nproc)"
+          make -j$(nproc) || make -j1 V=s
+
+      - name: Verify patches and images
+        id: verify
+        run: |
+          bash "$GITHUB_WORKSPACE/cloud-build/build.sh" /workdir/ImmortalWrt
+          echo "FIRMWARE_DIR=/workdir/ImmortalWrt/bin/targets/mediatek/mt7981" >> "$GITHUB_OUTPUT"
+          echo "status=success" >> "$GITHUB_OUTPUT"
+
+      - name: Organize firmware directory
+        id: organize
+        if: steps.verify.outputs.status == 'success'
+        run: |
+          cd "${{ steps.verify.outputs.FIRMWARE_DIR }}"
+          rm -rf packages
+          echo "FIRMWARE=$PWD" >> "$GITHUB_ENV"
+          echo "status=success" >> "$GITHUB_OUTPUT"
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        if: steps.organize.outputs.status == 'success'
+        with:
+          name: wr30u-360t7-minimal
+          path: ${{ env.FIRMWARE }}
+
+      - name: Generate release tag
+        id: tag
+        if: steps.organize.outputs.status == 'success'
+        run: |
+          echo "release_tag=$(date +'%Y.%m.%d-%H%M')" >> "$GITHUB_OUTPUT"
+          echo "status=success" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        if: steps.tag.outputs.status == 'success'
+        with:
+          tag_name: ${{ steps.tag.outputs.release_tag }}
+          files: |
+            ${{ env.FIRMWARE }}/*sysupgrade.bin
+            ${{ env.FIRMWARE }}/*factory.bin
+            ${{ env.FIRMWARE }}/sha256sums
+            /workdir/ImmortalWrt/.config
